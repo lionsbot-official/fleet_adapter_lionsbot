@@ -119,6 +119,7 @@ def make_robot(lift_commands=True, max_retries=1):
     robot.api.lift_command_map.return_value = ROBOT_MAP
     robot.api.abort_lift_move.return_value = True
     robot.api.position.return_value = LionsbotCoord(10.0, 20.0, 0.5)
+    robot.api.get_map_markers.return_value = []
     robot.command_handle = MagicMock()
     robot.command_handle.make_event.side_effect = \
         lambda kind, **fields: CommandEvent(command_id=1, kind=kind, **fields)
@@ -133,6 +134,9 @@ def make_robot(lift_commands=True, max_retries=1):
     robot._clock = clock
     robot._lock = threading.Lock()
     robot._pending_dock_destinations = {}
+    robot._robot_map_docks = {}
+    robot._robot_map_read_retry_at = {}
+    robot.charger_waypoint_index = None
     robot._lift_in_use = None
     robot._lift_move_active = False
     robot._lift_leg_failures = 0

@@ -863,6 +863,10 @@ class RobotAPI:
         path = f'{constants.OPEN_API_PREFIX}/robot/map/{map_id}/zones'
         return self._get_json_with_auth_retry(path)
 
+    def get_map_markers(self, map_id: str):
+        path = f'{constants.OPEN_API_PREFIX}/robot/map/{map_id}/markers'
+        return self._get_json_with_auth_retry(path)
+
     def get_zone_equalizers(self, map_id: str, robot_encoding_id: str):
         path = (
             f'{constants.OPEN_API_PREFIX}/robot/map/{map_id}'

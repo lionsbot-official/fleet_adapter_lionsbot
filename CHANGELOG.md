@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## v2.1.1 (2026-12-14)
+
+### Features
+
+- feat: a move that ends on a robot's charger docks the robot. A move with
+  no dock lane docks the robot when it goes to the robot's charger waypoint
+  and a dock of the robot map is at most 1.5 m from it, or when it ends
+  nearer to a dock of the robot map than half the distance from that dock to
+  its approach point. The adapter drives the robot to the approach point and
+  sends the dock command. It reads the docks from the robot map in the
+  LionsBot cloud and finds each approach point with the rule of `export`. A
+  robot that is already on that dock stays on it.
+
 ## v2.1.0 (2026-11-16)
 
 ### Features

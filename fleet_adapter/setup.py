@@ -6,7 +6,7 @@ package_name = 'fleet_adapter'
 
 setup(
     name=package_name,
-    version='2.1.0',
+    version='2.1.1',
     packages=find_packages(exclude=['test', 'test.*', '*.test', '*.test.*']),
     data_files=[
         ('share/ament_index/resource_index/packages',

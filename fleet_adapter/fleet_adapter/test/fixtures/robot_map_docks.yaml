@@ -1,0 +1,102 @@
+# Robot maps in the shape of the LionsBot API: the map item with its frame,
+# and the markers of the map. `coordinates` is the pixel position the API
+# also sends, "x y"; the adapter uses `point` and the frame, as the setup tool
+# does, and the tests check that the two agree.
+frame: &frame
+  resolution: 0.05
+  originX: -10.0
+  originY: -10.0
+  width: 800
+  height: 600
+
+maps:
+  # A dock and its approach point 0.75 m in front of it, facing it.
+  L13:
+    map:
+      id: map-l13
+      name: L13
+      level: '13'
+      frame: *frame
+    markers:
+      - {type: dock, name: L13_charger, coordinates: '526 356', angle: 3.112, point: {x: 16.3, y: 2.2}}
+      - {type: loc_point, name: location_770, coordinates: '511 356', angle: -0.030, point: {x: 15.55, y: 2.2}}
+      - {type: loc_point, name: L13_start, coordinates: '300 200', angle: 0.0, point: {x: 5.0, y: 10.0}}
+  # Two docks 0.5 m apart, back to back, each with its own approach point.
+  two_docks:
+    map:
+      id: map-two-docks
+      name: two_docks
+      level: '2'
+      frame: *frame
+    markers:
+      - {type: dock, name: dock_west, coordinates: '200 300', angle: 3.141592653589793, point: {x: 0.0, y: 5.0}}
+      - {type: loc_point, name: west_approach, coordinates: '185 300', angle: 0.0, point: {x: -0.75, y: 5.0}}
+      - {type: dock, name: dock_east, coordinates: '210 300', angle: 0.0, point: {x: 0.5, y: 5.0}}
+      - {type: loc_point, name: east_approach, coordinates: '225 300', angle: 3.141592653589793, point: {x: 1.25, y: 5.0}}
+  # A dock with no named point in front of it.
+  no_approach:
+    map:
+      id: map-no-approach
+      name: no_approach
+      level: '3'
+      frame: *frame
+    markers:
+      - {type: dock, name: dock_alone, coordinates: '400 300', angle: 1.5707963267948966, point: {x: 10.0, y: 5.0}}
+      - {type: loc_point, name: far_point, coordinates: '100 100', angle: 0.0, point: {x: -5.0, y: 15.0}}
+  # A map with named points and no dock.
+  no_dock:
+    map:
+      id: map-no-dock
+      name: no_dock
+      level: '4'
+      frame: *frame
+    markers:
+      - {type: loc_point, name: L4_start, coordinates: '300 200', angle: 0.0, point: {x: 5.0, y: 10.0}}
+  # A map that the robot has not synced: the API sends no frame.
+  no_frame:
+    map:
+      id: map-no-frame
+      name: no_frame
+      level: '5'
+    markers:
+      - {type: dock, name: dock_unsynced, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+  # A frame that cannot turn metres into pixels.
+  zero_resolution:
+    map:
+      id: map-zero-resolution
+      name: zero_resolution
+      level: '7'
+      frame: {resolution: 0, originX: -10.0, originY: -10.0, width: 800, height: 600}
+    markers:
+      - {type: dock, name: dock_zero, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+  # A dock with a null name and no approach point.
+  null_name:
+    map:
+      id: map-null-name
+      name: null_name
+      level: '8'
+      frame: *frame
+    markers:
+      - {type: dock, name: null, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+  # A dock with a number for its name.
+  number_name:
+    map:
+      id: map-number-name
+      name: number_name
+      level: '9'
+      frame: *frame
+    markers:
+      - {type: dock, name: 7, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+  # A map item that is not a mapping.
+  map_not_mapping:
+    map: [map-not-mapping]
+    markers: []
+  # A marker without its name.
+  malformed:
+    map:
+      id: map-malformed
+      name: malformed
+      level: '6'
+      frame: *frame
+    markers:
+      - {type: dock, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}

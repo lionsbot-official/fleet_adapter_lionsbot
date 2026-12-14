@@ -30,6 +30,13 @@ from .LiftGuard import LiftStateCache
 from .LiftMoveTracker import LiftCommandError
 from .models.DockProcessContent import DockProcessContent
 from .RobotClientAPI import RobotAPI
+from .RobotMapDocks import CHARGER_DOCK_MAX_METERS
+from .RobotMapDocks import DockRequest
+from .RobotMapDocks import MAP_ID_FIELD
+from .RobotMapDocks import RobotMapDock
+from .RobotMapDocks import RobotMapDocks
+from .RobotMapDocks import RobotMapError
+from .RobotMapDocks import RobotMapUnavailableError
 from .utils.Coordinate import RmfCoord
 from .utils.MapTransform import MapTransform
 
@@ -48,6 +55,17 @@ _FAULT_STATUSES = (
     RobotRuntimeStatusText.ESTOP.value,
     RobotRuntimeStatusText.ERROR.value,
     RobotRuntimeStatusText.OFFLINE.value,
+)
+
+_ROBOT_STATUS_KEY = 'status'
+
+# A cloud read of the robot map docks can block a move for about 30 seconds
+# when the REST API is down, so a failed read waits before the next try.
+ROBOT_MAP_READ_RETRY_SECONDS = 60.0
+
+_ON_DOCK_STATUSES = (
+    RobotRuntimeStatusText.DOCKED.value,
+    RobotRuntimeStatusText.CHARGING.value,
 )
 
 _CLEANING_STATUSES = (
@@ -122,6 +140,8 @@ class LionsbotRobot:
         self._lock = threading.Lock()
         self._alert_lock = threading.Lock()
         self._pending_dock_destinations = {}
+        self._robot_map_docks = {}
+        self._robot_map_read_retry_at = {}
         navigation_config = (
             self.config.get('robot_config', {}).get('navigation')
             or self.config.get('navigation', {})
@@ -559,7 +579,10 @@ class LionsbotRobot:
                     f'move: {error!r}.')
                 return
             if lift_leg is None:
-                self._navigate_worker(event.destination, event.execution)
+                self._navigate_worker(
+                    event.destination,
+                    event.execution,
+                    self._dock_request(event.destination))
                 return
             self._run_lift_step(
                 event.execution,
@@ -805,10 +828,7 @@ class LionsbotRobot:
         if status == RobotRuntimeStatusText.RESTING.value:
             return True
 
-        if status not in (
-                RobotRuntimeStatusText.DOCKED.value,
-                RobotRuntimeStatusText.CHARGING.value,
-        ):
+        if status not in _ON_DOCK_STATUSES:
             if not self._wait_until_ready(execution):
                 return False
             robot_status = self.api.get_robot_status(
@@ -905,10 +925,127 @@ class LionsbotRobot:
 
         return None
 
-    def _navigate_worker(self, destination, execution):
+    def _read_robot_map_docks(
+            self, map_name: str, map_level) -> RobotMapDocks:
+        try:
+            map_data = self.api.get_map(
+                map_name=map_name,
+                robot_encoding_id=self.name,
+                map_level=map_level)
+            map_id = (
+                map_data.get(MAP_ID_FIELD) if map_data is not None else None)
+            markers = None
+            if map_id is not None:
+                markers = self.api.get_map_markers(map_id)
+        except (KeyError, TypeError, ValueError,
+                requests.exceptions.RequestException) as error:
+            raise RobotMapUnavailableError(map_name) from error
+        if markers is None:
+            raise RobotMapUnavailableError(map_name)
+        return RobotMapDocks.from_api(map_data, markers)
+
+    def _robot_map_docks_on(self, rmf_level: str) -> RobotMapDocks | None:
+        robot_map = (
+            self._robot_map_name(rmf_level), self._robot_map_level(rmf_level))
+        if robot_map in self._robot_map_docks:
+            return self._robot_map_docks[robot_map]
+        retry_at = self._robot_map_read_retry_at.get(robot_map)
+        if retry_at is not None and self._clock() < retry_at:
+            return None
+
+        try:
+            docks = self._read_robot_map_docks(*robot_map)
+        except RobotMapError as error:
+            self.node.get_logger().warning(
+                f'Unable to read the docks of robot map [{robot_map[0]}] for '
+                f'robot [{self.name}]: {error!r}; a move near a dock stays a '
+                'plain move')
+            # A read that failed in the cloud can work later. A robot map
+            # without usable docks stays so until the adapter starts again.
+            if isinstance(error, RobotMapUnavailableError):
+                self._robot_map_read_retry_at[robot_map] = (
+                    self._clock() + ROBOT_MAP_READ_RETRY_SECONDS)
+            else:
+                self._robot_map_docks[robot_map] = None
+            return None
+        self._robot_map_docks[robot_map] = docks
+        return docks
+
+    def _dock_request(self, destination) -> DockRequest | None:
+        '''Return the robot map dock that a move without a dock ends on.
+
+        RMF can send a robot to its charger with a plain move. The robot
+        cannot reach a dock with a plain move, only with the dock command.
+        '''
+        if destination.dock is not None:
+            return None
+        transform = self.transforms.get(destination.map)
+        if transform is None:
+            return None
+        is_charger = (
+            self.charger_waypoint_index is not None
+            and destination.graph_index == self.charger_waypoint_index)
+        docks = self._robot_map_docks_on(destination.map)
+        if docks is None:
+            return None
+
+        goal = transform.rmf_meters_to_robot(
+            self._destination_rmf_coord(destination))
+        if is_charger:
+            request = docks.nearest(goal)
+            if request is None or \
+                    request.distance_meters > CHARGER_DOCK_MAX_METERS:
+                reason = (
+                    'has no dock on its robot map' if request is None else
+                    f'is {request.distance_meters:.2f} m from dock '
+                    f'[{request.dock.name}], farther than '
+                    f'{CHARGER_DOCK_MAX_METERS} m')
+                self.node.get_logger().warning(
+                    f'The charger waypoint of robot [{self.name}] on level '
+                    f'[{destination.map}] {reason}; it moves there with a '
+                    'plain move')
+                return None
+        else:
+            request = docks.near(goal)
+            if request is None:
+                return None
+
+        goal_text = 'goes to its charger waypoint,' if is_charger else 'ends'
+        self.node.get_logger().info(
+            f'The move of robot [{self.name}] {goal_text} '
+            f'{request.distance_meters:.2f} m from dock '
+            f'[{request.dock.name}]; it drives to the approach point '
+            f'[{request.dock.approach.name}], then docks')
+        return request
+
+    def _is_on_dock(self, rmf_level: str, dock: RobotMapDock) -> bool:
+        if self.map_name != rmf_level:
+            return False
+        robot_status = self.api.get_robot_status(self.name)
+        status = None
+        if robot_status is not None:
+            status = robot_status.get(_ROBOT_STATUS_KEY)
+        if status not in _ON_DOCK_STATUSES:
+            return False
+        position = self.api.position(self.name)
+        docks = self._robot_map_docks_on(rmf_level)
+        if position is None or docks is None:
+            return False
+        on_dock = docks.near(position)
+        return on_dock is not None and on_dock.dock == dock
+
+    def _navigate_worker(self, destination, execution, dock_request=None):
         target_map = destination.map
         target_pose_rmf = self._destination_rmf_coord(destination)
         remaining_retries = self.navigation_max_retries
+
+        if dock_request is not None and \
+                self._is_on_dock(target_map, dock_request.dock):
+            self.node.get_logger().info(
+                f'Robot [{self.name}] is already on dock '
+                f'[{dock_request.dock.name}]')
+            self._finish_execution(execution)
+            return
 
         while self._execution_is_active(execution):
             if not self._prepare_map(target_map, execution):
@@ -931,8 +1068,13 @@ class LionsbotRobot:
                     f'Missing map transform for [{target_map}]')
                 return
 
-            target_pose_robot = transform.rmf_meters_to_robot(
-                rmf_coord=target_pose_rmf)
+            if dock_request is None:
+                target_pose_robot = transform.rmf_meters_to_robot(
+                    rmf_coord=target_pose_rmf)
+            else:
+                target_pose_robot = dock_request.dock.approach.pose()
+                target_pose_rmf = transform.robot_to_rmf_meters(
+                    target_pose_robot)
 
             if not self._ensure_undocked(execution):
                 if self._execution_is_active(execution):
@@ -992,6 +1134,10 @@ class LionsbotRobot:
                             'navigate(destination.dock)',
                             destination,
                             execution)
+                        return
+                    if dock_request is not None:
+                        self._dock_at_robot_map_dock(
+                            dock_request.dock, execution)
                         return
 
                     self._finish_execution(execution)
@@ -1450,7 +1596,25 @@ class LionsbotRobot:
                 dock_position_robot.orientation_radians),
             dock_name=dock_name,
         )
+        self._run_dock_command(dock_name, dock_pose_content, execution)
 
+    def _dock_at_robot_map_dock(self, dock: RobotMapDock, execution):
+        # The dock marker's angle already points out of the dock, which is
+        # the heading that dock_start takes.
+        self._run_dock_command(
+            dock.name,
+            DockProcessContent(
+                x=dock.marker.x,
+                y=dock.marker.y,
+                orientation_radians=dock.marker.angle,
+                dock_name=dock.name),
+            execution)
+
+    def _run_dock_command(
+            self,
+            dock_name: str,
+            dock_pose_content: DockProcessContent,
+            execution):
         self.command_handle.set_state(execution, CommandState.DOCKING)
 
         remaining_retries = self.navigation_max_retries

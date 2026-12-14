@@ -53,6 +53,7 @@ unit-tests:
     - pytest fleet_adapter/test/test_rmf_web.py -v
     - pytest fleet_adapter/test/test_fault_status.py -v
     - pytest fleet_adapter/test/test_building_3d.py -v
+    - pytest fleet_adapter/test/test_dock_request.py -v
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
