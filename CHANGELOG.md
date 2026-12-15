@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v2.1.2 (2026-12-15)
+
+### Bug Fixes
+
+- fix: a move on a dock lane docks the robot when the dock of the lane is on
+  the robot map. The adapter drives the robot to the approach point of that
+  dock and sends the dock command. Before, it sent a move to the end of the
+  lane, which is on the dock, and the robot refused that move. A dock lane
+  whose dock is not on the robot map keeps the path it had.
+- fix: RMF can move a robot that is on its dock. The undock command now
+  sends its status as a boolean. Before, it sent the text "true", the
+  LionsBot cloud refused the command, and the robot stayed on its dock.
+- fix: a docked robot is reported to RMF on its charger waypoint. A docked
+  robot rests in front of its dock, up to about 0.7 m from the charger
+  waypoint, and the adapter reported that position. Now, while the robot
+  reports Docked or Charging, the adapter reports the nearest charger
+  waypoint on the robot's level that is at most 1.5 m away. The heading
+  stays the robot's own. The adapter reports the real position again when
+  the robot undocks.
+- fix: a docked robot that RMF sends to the same dock again stays on the
+  dock. The adapter took a robot as docked only when it was nearer to the
+  dock than half the distance to the approach point, so it drove a docked
+  robot off the dock and docked it again. Now a docked robot at most 1.5 m
+  from the dock is on that dock.
+
 ## v2.1.1 (2026-12-14)
 
 ### Features

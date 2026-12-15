@@ -41,6 +41,7 @@ def make_robot(transform, max_retries=1):
     robot.transforms = {'L8': transform}
     robot.dock_paths = {}
     robot.navigation_max_retries = max_retries
+    robot._dock_lock = threading.Lock()
     robot.node = MagicMock()
     robot.api = MagicMock()
     robot.command_handle = MagicMock()

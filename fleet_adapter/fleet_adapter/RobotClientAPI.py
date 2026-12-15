@@ -36,10 +36,12 @@ from .enums.enums import LiftMoveStatus
 from .enums.enums import RobotRuntimeStatusText
 from .enums.enums import OperationEndStatus
 from .enums.enums import OperationStatus
+from .enums.enums import RobotFeedback
 from .enums.enums import RobotStopCommand
 from .LiftMoveTracker import LiftCommandSendError
 from .LiftMoveTracker import LiftMapUnavailableError
 from .LiftMoveTracker import LiftMoveTracker
+from .LiftMoveTracker import MESSAGE_OPERATION_KEY
 
 from .models.NavigateContent import NavigateContent
 from .models.CleanProcessContent import CleanProcessContent
@@ -190,8 +192,8 @@ class RobotAPI:
 
     @staticmethod
     def _is_touchscreen_robot_status(robot_status: dict | None) -> bool:
-        return robot_status is not None and \
-            robot_status.get('operation_fb') == 'touchscreen_robot_status'
+        return robot_status is not None and robot_status.get(
+            MESSAGE_OPERATION_KEY) == RobotFeedback.TOUCHSCREEN_ROBOT_STATUS
 
     @staticmethod
     def _robot_status_value(robot_status: dict | None) -> str | None:
@@ -577,15 +579,15 @@ class RobotAPI:
         json_message = json.loads(message)
 
         with self._lock:
-            operation_fb = json_message.get('operation_fb')
-            if operation_fb == 'ping':
+            operation_fb = json_message.get(MESSAGE_OPERATION_KEY)
+            if operation_fb == RobotFeedback.PING:
                 return
             robot_id = json_message.get('robot_id')
             if robot_id is None:
                 return
             robot_encoding_id = self._robot_state_key(robot_id)
 
-            if operation_fb == 'touchscreen_robot_status':
+            if operation_fb == RobotFeedback.TOUCHSCREEN_ROBOT_STATUS:
                 logger.debug('WS RECV status full_message=%s', message)
                 robot_status = json_message['content']
 
@@ -660,10 +662,12 @@ class RobotAPI:
                     self._last_pose_ws_message_at = time.monotonic()
             json_message = json.loads(message)
             with self._lock:
-                if json_message.get('operation_fb') == 'ping':
+                operation_fb = json_message.get(MESSAGE_OPERATION_KEY)
+                if operation_fb == RobotFeedback.PING:
                     return
                 robot_id = json_message.get('robot_id')
-                if json_message.get('operation_fb') == 'robot_pose' and robot_id is not None:
+                if operation_fb == RobotFeedback.ROBOT_POSE and \
+                        robot_id is not None:
                     logger.debug('WS RECV pose full_message=%s', message)
                     robot_encoding_id = self._robot_state_key(robot_id)
                     robot_pose = json_message['content']
@@ -1409,7 +1413,7 @@ class RobotAPI:
             operation_cmd='undock_start',
             robot_encoding_id=robot_encoding_id,
             time_stamp=time.time_ns() / 1000000,
-            content={'status': 'true'})
+            content={'status': True})
         undock_message = json.dumps(payload)
         with self._lock:
             self.robot_operation_end_status[robot_encoding_id] = None

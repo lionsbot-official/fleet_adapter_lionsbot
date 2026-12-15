@@ -41,6 +41,9 @@ CHARGER_DOCK_MAX_METERS = APPROACH_MAX_METERS
 # A goal nearer to the dock than to its approach point cannot be meant for
 # the approach point, so it can only be meant for the dock.
 DOCK_REQUEST_SHARE_OF_APPROACH = 0.5
+# A docked robot rests in front of its dock, about 0.5 to 0.7 m from the dock
+# marker and from the charger waypoint on that marker.
+DOCKED_ROBOT_MAX_METERS = 1.5
 
 
 class RobotMapError(Exception):
@@ -239,6 +242,12 @@ class RobotMapDocks:
             key=lambda request: request.distance_meters,
             default=None)
 
+    def named(self, name: str, position: LionsbotCoord) -> DockRequest | None:
+        for dock in self.docks:
+            if dock.name == name:
+                return DockRequest(dock, self._meters(dock, position))
+        return None
+
     def near(self, position: LionsbotCoord) -> DockRequest | None:
         """The nearest dock that the position is a request for, if any."""
         return min(
@@ -247,3 +256,11 @@ class RobotMapDocks:
              self._meters(request.dock, request.dock.approach.pose())),
             key=lambda request: request.distance_meters,
             default=None)
+
+    def docked_at(self, position: LionsbotCoord) -> DockRequest | None:
+        """The dock that a docked robot at the position is on, if any."""
+        request = self.nearest(position)
+        if request is None or \
+                request.distance_meters > DOCKED_ROBOT_MAX_METERS:
+            return None
+        return request

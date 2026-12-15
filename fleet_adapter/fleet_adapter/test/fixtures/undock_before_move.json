@@ -1,0 +1,38 @@
+{
+  "robot_id": "R3VAC-B00000",
+  "level": "L13",
+  "robot_map_level": "13",
+  "robot_on_dock": {"x": 526, "y": 356, "heading": 3.112},
+  "home_goal": {"x": 300, "y": 200, "heading": 0.0},
+  "statuses": {
+    "docked_and_charging": {
+      "operation_fb": "touchscreen_robot_status",
+      "robot_id": "R3VAC-B00000",
+      "timestamp": 1797302154000,
+      "content": {"status": "Docked", "state": 13, "charging": true, "localised": true, "battery_soc": 82}
+    },
+    "resting": {
+      "operation_fb": "touchscreen_robot_status",
+      "robot_id": "R3VAC-B00000",
+      "timestamp": 1797302154000,
+      "content": {"status": "Resting", "state": 0, "charging": false, "localised": true, "battery_soc": 82}
+    }
+  },
+  "undock_end_status": {
+    "operation_fb": "undock_end_status",
+    "robot_id": "R3VAC-B00000",
+    "timestamp": 1797302160000,
+    "content": {"status": true}
+  },
+  "not_executed_reply": {
+    "robot_id": "R3VAC-B00000",
+    "timestamp": 1797302154900,
+    "content": {"status": false, "error": {}}
+  },
+  "undock_frame": {
+    "operation_cmd": "undock_start",
+    "robot_id": "R3VAC-B00000",
+    "content": {"status": true}
+  },
+  "robot_status_commands": ["undock_start", "p2p_stop", "p2p_pause", "p2p_continue"]
+}

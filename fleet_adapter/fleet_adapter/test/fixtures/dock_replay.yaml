@@ -1,0 +1,37 @@
+# A dock that RMF sent on level L13 of a site, as the robot reported it to
+# the cloud: robot status, robot_pose and dock_end_status, in seconds from
+# the first line. The robot sends robot_pose only when its pose changes. It
+# sends it again while docked only when the cloud asks for its full status.
+# The robot state numbers are given as the cloud status text.
+level: L13
+# The robot map pixels of the charger waypoint of the level: the goal that
+# the adapter sent for the RMF move onto the dock.
+charger_waypoint: [526, 355]
+# Where a docked robot rests on the robot map, from two docks at the
+# charger: 0.55 m and 0.66 m in front of the dock marker.
+docked_poses:
+  first_dock: [515.257, 357.306, -0.551]
+  second_dock: [512.8, 357.5, -0.042]
+events:
+  - {t: 0.0, pose: [508, 356, -2.24]}
+  - {t: 0.7, status: "Resting"}
+  - {t: 1.7, status: "Docking In Progress"}
+  - {t: 3.6, pose: [508, 356, -0.916]}
+  - {t: 7.1, pose: [507, 356, -8.772]}
+  - {t: 8.2, pose: [508, 356, -61.914]}
+  - {t: 9.2, pose: [508, 356, -79.008]}
+  - {t: 10.3, pose: [507, 358, -90.666]}
+  - {t: 11.4, pose: [507, 359, -92.159]}
+  - {t: 12.5, pose: [508, 358, -51.988]}
+  - {t: 13.6, pose: [507, 357, -19.113]}
+  - {t: 14.6, pose: [508, 357, -8.763]}
+  - {t: 15.65, pose: [508, 357, -2.195]}
+  - {t: 17.4, pose: [508, 357, -0.367]}
+  - {t: 19.0, pose: [512, 357, -0.042]}
+  - {t: 21.9, status: "Docking In Progress"}
+  - {t: 23.0, dock_end: true}
+  - {t: 23.1, status: "Docked"}
+  - {t: 41.9, status: "Docked"}
+  - {t: 62.0, status: "Docked"}
+  - {t: 78.52, status: "Docked", pose: [512.8, 357.5, -0.042]}
+  - {t: 82.0, status: "Docked"}

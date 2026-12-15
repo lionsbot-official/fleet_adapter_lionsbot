@@ -356,7 +356,9 @@ The adapter stops at start when `experimental` is not a mapping, has an unknown 
 
 ### How the adapter docks a robot
 
-A robot gets on its dock only with the LionsBot dock command, from the approach point. A move on a dock lane docks the robot at the end of the lane. A move without a dock lane also docks the robot when it goes to the robot's charger waypoint and a dock of the robot map is at most 1.5 m from it, or when it ends nearer to a dock of the robot map than half the distance from that dock to its approach point. The adapter then drives the robot to the approach point and sends the dock command. It reads the docks from the robot map in the LionsBot cloud and finds each approach point with the same rule as `export`. A robot that is already on that dock stays on it.
+A robot gets on its dock only with the LionsBot dock command, from the approach point. A move on a dock lane docks the robot at the dock of the lane, when that dock is on the robot map. A move without a dock lane also docks the robot when it goes to the robot's charger waypoint and a dock of the robot map is at most 1.5 m from it, or when it ends nearer to a dock of the robot map than half the distance from that dock to its approach point. The adapter then drives the robot to the approach point and sends the dock command. It reads the docks from the robot map in the LionsBot cloud and finds each approach point with the same rule as `export`. A robot that is already on that dock stays on it. A docked robot rests in front of its dock, so the adapter takes a docked robot at most 1.5 m from a dock as on that dock.
+
+While the robot reports `Docked` or `Charging`, the adapter reports to RMF the position of the nearest charger waypoint on the robot's level, when one is at most 1.5 m away. The heading stays the robot's own. The robot's real position comes back when it undocks.
 
 ### Robot faults
 

@@ -43,6 +43,16 @@ maps:
     markers:
       - {type: dock, name: dock_alone, coordinates: '400 300', angle: 1.5707963267948966, point: {x: 10.0, y: 5.0}}
       - {type: loc_point, name: far_point, coordinates: '100 100', angle: 0.0, point: {x: -5.0, y: 15.0}}
+  # A dock with its approach point 0.35 m in front of it.
+  short_approach:
+    map:
+      id: map-short-approach
+      name: short_approach
+      level: '10'
+      frame: *frame
+    markers:
+      - {type: dock, name: dock_short, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+      - {type: loc_point, name: short_approach_point, coordinates: '407 300', angle: 3.141592653589793, point: {x: 10.35, y: 5.0}}
   # A map with named points and no dock.
   no_dock:
     map:
@@ -100,3 +110,17 @@ maps:
       frame: *frame
     markers:
       - {type: dock, coordinates: '400 300', angle: 0.0, point: {x: 10.0, y: 5.0}}
+  # A site level as the LionsBot API sends it, with its own frame.
+  site_l13:
+    map:
+      id: map-site-l13
+      name: site_l13
+      level: L13
+      frame: {resolution: 0.05, originX: -25.42, originY: -13.46, width: 899, height: 630}
+    markers:
+      - {type: dock, name: L13_charger, coordinates: '526 356', angle: 3.11205587154607, point: {x: 0.88, y: 0.24}}
+      - {type: loc_point, name: location_770, coordinates: '511 356', angle: -0.0295367820437249, point: {x: 0.13, y: 0.24}}
+      - {type: loc_point, name: MockLift, coordinates: '286 379', angle: 1.569, point: {x: -11.12, y: -0.91}}
+      - {type: loc_point, name: MockLift_door, coordinates: '286 350', angle: 1.569, point: {x: -11.12, y: 0.54}}
+      - {type: loc_point, name: PL4, coordinates: '106 163', angle: -1.569, point: {x: -20.12, y: 9.89}}
+      - {type: loc_point, name: PL4_door, coordinates: '106 187', angle: -1.578, point: {x: -20.12, y: 8.69}}

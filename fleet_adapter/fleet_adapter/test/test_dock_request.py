@@ -15,6 +15,7 @@
 """Unit tests for a move that ends on a dock of the robot map."""
 
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,11 +56,24 @@ L13 = 'L13'
 L13_DOCK = 'L13_charger'
 L13_APPROACH = 'location_770'
 L13_MAP_ID = MAPS[L13]['map']['id']
+SITE_L13 = 'site_l13'
 # The goal pixels and heading of a plain move that RMF sent 5 cm from
 # L13_charger.
 INCIDENT_GOAL = LionsbotCoord(526, 355, 0.017145444723059455)
 # A goal on the dock of the maps whose docks cannot be read.
 UNREADABLE_DOCK_GOAL = LionsbotCoord(400, 300, 0.0)
+ON_DOCK_STATUSES = [
+    ('docked', RobotRuntimeStatusText.DOCKED.value),
+    ('charging', RobotRuntimeStatusText.CHARGING.value),
+]
+# Where a docked robot rests: on the dock marker, or in front of it as the
+# robot reported after two docks at the charger of the site level.
+DOCKED_POSES = yaml.safe_load(
+    (Path(__file__).parent / 'fixtures' / 'dock_replay.yaml').read_text()
+)['docked_poses']
+SITE_L13_DOCKED_POSITIONS = [('on the dock marker', None)] + [
+    (name, LionsbotCoord(x, y, math.radians(heading)))
+    for name, (x, y, heading) in sorted(DOCKED_POSES.items())]
 
 
 class FakeClock:
@@ -115,6 +129,7 @@ def make_robot(position=LionsbotCoord(300, 200, 0.0), status=None):
     robot._lift_in_use = None
     robot._robot_map_read_retry_at = {}
     robot._clock = FakeClock()
+    robot._dock_lock = threading.Lock()
     robot.graph = SimpleNamespace(all_known_lifts=[])
     robot.node = MagicMock()
     robot.command_handle = MagicMock()
@@ -174,6 +189,20 @@ def sent_docks(robot):
         for call in robot.api.send_docking_command.call_args_list]
 
 
+def assert_sent(robot, expected_moves, expected_docks):
+    moves = sent_moves(robot)
+    assert [move[:2] for move in moves] == \
+        [move[:2] for move in expected_moves]
+    for move, expected in zip(moves, expected_moves):
+        assert move[2] == pytest.approx(expected[2], abs=1e-6)
+        assert move[3] == expected[3]
+    docks = sent_docks(robot)
+    assert [dock[:3] for dock in docks] == \
+        [dock[:3] for dock in expected_docks]
+    for dock, expected in zip(docks, expected_docks):
+        assert dock[3] == pytest.approx(expected[3], abs=1e-6)
+
+
 @dataclass(frozen=True)
 class MoveCase:
     name: str
@@ -226,6 +255,18 @@ MOVE_CASES = [
         'a plain move 5 cm from the dock',
         L13, INCIDENT_GOAL, OTHER_INDEX,
         *approach_then_dock(L13, L13_DOCK, L13_APPROACH)),
+    MoveCase(
+        'a plain move 5 cm from the site dock',
+        SITE_L13, INCIDENT_GOAL, OTHER_INDEX,
+        *approach_then_dock(SITE_L13, L13_DOCK, L13_APPROACH)),
+    MoveCase(
+        "the robot's charger waypoint 5 cm from the site dock",
+        SITE_L13, INCIDENT_GOAL, CHARGER_INDEX,
+        *approach_then_dock(SITE_L13, L13_DOCK, L13_APPROACH)),
+    MoveCase(
+        'a goal 0.5 m from the site dock stays a plain move',
+        SITE_L13, HALF_METER_GOAL, OTHER_INDEX,
+        *plain_move(SITE_L13, HALF_METER_GOAL)),
     MoveCase(
         "the robot's charger waypoint, 0.7 m from the dock",
         L13, CHARGER_GOAL, CHARGER_INDEX,
@@ -285,15 +326,7 @@ def test_move_near_a_dock(case):
     execution = run_move(
         robot, destination(case.level, case.goal, case.graph_index))
 
-    moves = sent_moves(robot)
-    assert [move[:2] for move in moves] == [move[:2] for move in case.moves]
-    for move, expected in zip(moves, case.moves):
-        assert move[2] == pytest.approx(expected[2], abs=1e-6)
-        assert move[3] == expected[3]
-    docks = sent_docks(robot)
-    assert [dock[:3] for dock in docks] == [dock[:3] for dock in case.docks]
-    for dock, expected in zip(docks, case.docks):
-        assert dock[3] == pytest.approx(expected[3], abs=1e-6)
+    assert_sent(robot, case.moves, case.docks)
     if case.docks:
         robot.command_handle.set_state.assert_called_with(
             execution, CommandState.DOCKING)
@@ -302,19 +335,70 @@ def test_move_near_a_dock(case):
     robot._dock_worker.assert_not_called()
 
 
-def test_dock_lane_keeps_its_path():
+@dataclass(frozen=True)
+class DockLaneCase:
+    name: str
+    level: str
+    dock: str
+    moves: list
+    docks: list
+    dock_worker: bool
+
+
+UNKNOWN_DOCK = 'unknown_charger'
+
+DOCK_LANE_CASES = [
+    DockLaneCase(
+        'the site dock lane docks from the approach point',
+        SITE_L13, L13_DOCK,
+        *approach_then_dock(SITE_L13, L13_DOCK, L13_APPROACH), False),
+    DockLaneCase(
+        'a dock lane docks from the approach point',
+        L13, L13_DOCK,
+        *approach_then_dock(L13, L13_DOCK, L13_APPROACH), False),
+    DockLaneCase(
+        'a dock not on the robot map keeps the lane path',
+        L13, UNKNOWN_DOCK, *plain_move(L13, INCIDENT_GOAL), True),
+    DockLaneCase(
+        'a dock lane on a map without a frame keeps the lane path',
+        'no_frame', L13_DOCK, *plain_move('no_frame', INCIDENT_GOAL), True),
+]
+
+
+@pytest.mark.parametrize('case', DOCK_LANE_CASES, ids=lambda case: case.name)
+def test_dock_lane(case):
     robot = make_robot()
     lane_destination = destination(
-        L13, INCIDENT_GOAL, CHARGER_INDEX, dock=L13_DOCK)
+        case.level, INCIDENT_GOAL, CHARGER_INDEX, dock=case.dock)
 
     execution = run_move(robot, lane_destination)
 
-    assert sent_moves(robot)[0][:2] == (526, 355)
-    robot._dock_worker.assert_called_once_with(
-        L13_DOCK, 'navigate(destination.dock)', lane_destination,
-        execution)
-    robot.api.get_map_markers.assert_not_called()
-    robot.api.send_docking_command.assert_not_called()
+    assert_sent(robot, case.moves, case.docks)
+    robot._fail_execution.assert_not_called()
+    if case.dock_worker:
+        robot._dock_worker.assert_called_once_with(
+            case.dock, 'navigate(destination.dock)', lane_destination,
+            execution)
+        robot._finish_execution.assert_not_called()
+    else:
+        robot._dock_worker.assert_not_called()
+        robot.command_handle.set_state.assert_called_with(
+            execution, CommandState.DOCKING)
+        robot._finish_execution.assert_called_once_with(execution)
+
+
+def test_dock_lane_info_line_names_the_lane_and_the_dock():
+    robot = make_robot()
+
+    run_move(robot, destination(
+        SITE_L13, INCIDENT_GOAL, CHARGER_INDEX, dock=L13_DOCK))
+
+    info = robot.node.get_logger().info
+    lines = [call.args[0] for call in info.call_args_list
+             if 'm from dock' in call.args[0]]
+    assert len(lines) == 1
+    assert f'on a dock lane ends 0.05 m from dock [{L13_DOCK}]' in lines[0]
+    assert L13_APPROACH in lines[0]
 
 
 def test_one_info_line_names_the_dock_and_the_distance():
@@ -342,12 +426,7 @@ def test_far_charger_waypoint_warning_names_the_nearest_dock():
     assert f'5.00 m from dock [{L13_DOCK}]' in lines[0]
 
 
-@pytest.mark.parametrize(
-    ('name', 'status'),
-    [
-        ('docked', RobotRuntimeStatusText.DOCKED.value),
-        ('charging', RobotRuntimeStatusText.CHARGING.value),
-    ])
+@pytest.mark.parametrize(('name', 'status'), ON_DOCK_STATUSES)
 def test_robot_already_on_that_dock_stays_on_it(name, status):
     robot = make_robot(
         position=marker(L13, L13_DOCK), status={'status': status})
@@ -357,6 +436,26 @@ def test_robot_already_on_that_dock_stays_on_it(name, status):
     robot.api.send_navigation_command.assert_not_called()
     robot.api.send_docking_command.assert_not_called()
     robot._ensure_undocked.assert_not_called()
+    robot._finish_execution.assert_called_once_with(execution)
+
+
+@pytest.mark.parametrize(
+    ('place', 'position'), SITE_L13_DOCKED_POSITIONS)
+@pytest.mark.parametrize(('name', 'status'), ON_DOCK_STATUSES)
+def test_robot_already_on_the_dock_of_a_dock_lane_stays_on_it(
+        name, status, place, position):
+    robot = make_robot(
+        position=position or marker(SITE_L13, L13_DOCK),
+        status={'status': status})
+    robot.map_name = SITE_L13
+
+    execution = run_move(robot, destination(
+        SITE_L13, INCIDENT_GOAL, CHARGER_INDEX, dock=L13_DOCK))
+
+    robot.api.send_navigation_command.assert_not_called()
+    robot.api.send_docking_command.assert_not_called()
+    robot._ensure_undocked.assert_not_called()
+    robot._dock_worker.assert_not_called()
     robot._finish_execution.assert_called_once_with(execution)
 
 
@@ -450,6 +549,47 @@ def test_marker_pixels_match_the_api_coordinates(level):
         expected = marker(level, dock.name)
         assert dock.marker.x == pytest.approx(expected.x)
         assert dock.marker.y == pytest.approx(expected.y)
+
+
+@dataclass(frozen=True)
+class DockedAtCase:
+    name: str
+    level: str
+    position: LionsbotCoord
+    dock: str | None
+
+
+DOCKED_AT_CASES = [
+    DockedAtCase(
+        'a robot on the dock marker is on that dock',
+        L13, marker(L13, L13_DOCK), L13_DOCK),
+    *(DockedAtCase(
+        f'a robot docked as after the {place} is on that dock',
+        SITE_L13, position, L13_DOCK)
+      for place, position in SITE_L13_DOCKED_POSITIONS if position),
+    DockedAtCase(
+        'a robot docked 0.6 m from a dock with a 0.35 m approach is on it',
+        'short_approach', LionsbotCoord(412, 300, math.pi), 'dock_short'),
+    DockedAtCase(
+        'a robot docked in front of the east dock of two is on that dock',
+        'two_docks', LionsbotCoord(222, 300, math.pi), 'dock_east'),
+    DockedAtCase(
+        'a robot 2 m from the dock is on no dock',
+        'short_approach', LionsbotCoord(440, 300, math.pi), None),
+    DockedAtCase(
+        'a robot on a map with no dock is on no dock',
+        'no_dock', marker('no_dock', 'L4_start'), None),
+]
+
+
+@pytest.mark.parametrize('case', DOCKED_AT_CASES, ids=lambda case: case.name)
+def test_dock_that_a_docked_robot_is_on(case):
+    docks = RobotMapDocks.from_api(
+        MAPS[case.level]['map'], MAPS[case.level]['markers'])
+
+    request = docks.docked_at(case.position)
+
+    assert (request and request.dock.name) == case.dock
 
 
 def test_markers_come_from_the_map_markers_endpoint():

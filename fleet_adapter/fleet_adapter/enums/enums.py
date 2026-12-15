@@ -73,6 +73,12 @@ class OperationEndStatus:
     LIFT_EXIT_END_STATUS = 'lift_exit_end_status'
 
 
+class RobotFeedback:
+    PING = 'ping'
+    ROBOT_POSE = 'robot_pose'
+    TOUCHSCREEN_ROBOT_STATUS = 'touchscreen_robot_status'
+
+
 class RobotStopCommand:
     P2P_STOP = 'p2p_stop'
 

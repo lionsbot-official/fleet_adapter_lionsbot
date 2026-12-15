@@ -31,6 +31,7 @@ from .LiftMoveTracker import LiftCommandError
 from .models.DockProcessContent import DockProcessContent
 from .RobotClientAPI import RobotAPI
 from .RobotMapDocks import CHARGER_DOCK_MAX_METERS
+from .RobotMapDocks import DOCKED_ROBOT_MAX_METERS
 from .RobotMapDocks import DockRequest
 from .RobotMapDocks import MAP_ID_FIELD
 from .RobotMapDocks import RobotMapDock
@@ -140,6 +141,8 @@ class LionsbotRobot:
         self._lock = threading.Lock()
         self._alert_lock = threading.Lock()
         self._pending_dock_destinations = {}
+        self._dock_lock = threading.Lock()
+        self._dock_finished = False
         self._robot_map_docks = {}
         self._robot_map_read_retry_at = {}
         navigation_config = (
@@ -243,16 +246,60 @@ class LionsbotRobot:
     def make_state(self):
         self.position = self.get_position()
         self.battery_soc = self.get_battery_soc()
+        reported = self._charger_position_when_docked() or self.position
         yaw = self.position.orientation_radians
         if yaw is None:
             yaw = 0.0
 
         return rmf_easy.RobotState(
             self.map_name,
-            np.array([self.position.x, self.position.y, yaw],
-                     dtype=np.float64),
+            np.array([reported.x, reported.y, yaw], dtype=np.float64),
             self.battery_soc,
         )
+
+    def _robot_status_text(self) -> str | None:
+        robot_status = self.api.get_robot_status(self.name)
+        if robot_status is None:
+            return None
+        return robot_status.get(_ROBOT_STATUS_KEY)
+
+    def _is_docked(self) -> bool:
+        with self._dock_lock:
+            status = self._robot_status_text()
+            if status in _ON_DOCK_STATUSES:
+                self._dock_finished = False
+                return True
+            if status not in (
+                    None, RobotRuntimeStatusText.DOCKING_IN_PROGRESS.value):
+                self._dock_finished = False
+            # The dock result can arrive just before the robot reports Docked.
+            return self._dock_finished
+
+    def _charger_position_when_docked(self) -> RmfCoord | None:
+        '''Return the nearest charger waypoint while the robot is docked.
+
+        A docked robot rests in front of its dock, not on it, but RMF expects
+        a docked robot on its charger waypoint.
+        '''
+        if not self._is_docked():
+            return None
+        nearest = None
+        nearest_meters = DOCKED_ROBOT_MAX_METERS
+        for index in range(self.graph.num_waypoints):
+            waypoint = self.graph.get_waypoint(index)
+            if not waypoint.charger or waypoint.map_name != self.map_name:
+                continue
+            meters = math.hypot(
+                waypoint.location[0] - self.position.x,
+                waypoint.location[1] - self.position.y)
+            if meters <= nearest_meters:
+                nearest, nearest_meters = waypoint, meters
+        if nearest is None:
+            return None
+        return RmfCoord(
+            x=nearest.location[0],
+            y=nearest.location[1],
+            orientation_radians=self.position.orientation_radians)
 
     def update(self):
         if self.update_handle is None:
@@ -972,13 +1019,12 @@ class LionsbotRobot:
         return docks
 
     def _dock_request(self, destination) -> DockRequest | None:
-        '''Return the robot map dock that a move without a dock ends on.
+        '''Return the robot map dock that a move ends on.
 
-        RMF can send a robot to its charger with a plain move. The robot
-        cannot reach a dock with a plain move, only with the dock command.
+        RMF sends a robot to its charger with a plain move, or with a move to
+        the end of a dock lane. The robot cannot reach a dock with a plain
+        move, only with the dock command.
         '''
-        if destination.dock is not None:
-            return None
         transform = self.transforms.get(destination.map)
         if transform is None:
             return None
@@ -991,7 +1037,11 @@ class LionsbotRobot:
 
         goal = transform.rmf_meters_to_robot(
             self._destination_rmf_coord(destination))
-        if is_charger:
+        if destination.dock is not None:
+            request = docks.named(str(destination.dock), goal)
+            if request is None:
+                return None
+        elif is_charger:
             request = docks.nearest(goal)
             if request is None or \
                     request.distance_meters > CHARGER_DOCK_MAX_METERS:
@@ -1010,7 +1060,12 @@ class LionsbotRobot:
             if request is None:
                 return None
 
-        goal_text = 'goes to its charger waypoint,' if is_charger else 'ends'
+        if destination.dock is not None:
+            goal_text = 'on a dock lane ends'
+        elif is_charger:
+            goal_text = 'goes to its charger waypoint,'
+        else:
+            goal_text = 'ends'
         self.node.get_logger().info(
             f'The move of robot [{self.name}] {goal_text} '
             f'{request.distance_meters:.2f} m from dock '
@@ -1021,17 +1076,13 @@ class LionsbotRobot:
     def _is_on_dock(self, rmf_level: str, dock: RobotMapDock) -> bool:
         if self.map_name != rmf_level:
             return False
-        robot_status = self.api.get_robot_status(self.name)
-        status = None
-        if robot_status is not None:
-            status = robot_status.get(_ROBOT_STATUS_KEY)
-        if status not in _ON_DOCK_STATUSES:
+        if self._robot_status_text() not in _ON_DOCK_STATUSES:
             return False
         position = self.api.position(self.name)
         docks = self._robot_map_docks_on(rmf_level)
         if position is None or docks is None:
             return False
-        on_dock = docks.near(position)
+        on_dock = docks.docked_at(position)
         return on_dock is not None and on_dock.dock == dock
 
     def _navigate_worker(self, destination, execution, dock_request=None):
@@ -1123,6 +1174,10 @@ class LionsbotRobot:
                 if navigate_status == CommandResult.SUCCESS:
                     self.node.get_logger().info(
                         f'Robot [{self.name}] reached its destination')
+                    if dock_request is not None:
+                        self._dock_at_robot_map_dock(
+                            dock_request.dock, execution)
+                        return
                     dock_name = destination.dock
                     if dock_name is not None:
                         dock_name = str(dock_name)
@@ -1134,10 +1189,6 @@ class LionsbotRobot:
                             'navigate(destination.dock)',
                             destination,
                             execution)
-                        return
-                    if dock_request is not None:
-                        self._dock_at_robot_map_dock(
-                            dock_request.dock, execution)
                         return
 
                     self._finish_execution(execution)
@@ -1652,6 +1703,8 @@ class LionsbotRobot:
                 if dock_status == CommandResult.SUCCESS:
                     self.node.get_logger().info(
                         f'Robot [{self.name}] completed docking')
+                    with self._dock_lock:
+                        self._dock_finished = True
                     self._finish_execution(execution)
                     return
 
